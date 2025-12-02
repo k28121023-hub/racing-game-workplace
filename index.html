@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>極速單字挑戰 - 暴走公路</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&family=Russo+One&display=swap');
+
+    body {
+      font-family: 'Noto Sans TC', sans-serif;
+      background: #050505;
+      color: white;
+      /* 使用 dvh (dynamic viewport height) 解決手機瀏覽器網址列遮擋問題 */
+      height: 100vh;
+      height: 100dvh; 
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      overscroll-behavior: none;
+    }
+
+    .game-font { font-family: 'Russo One', sans-serif; }
+
+    /* --- 遊戲主框架 (預設電腦版：左右配置) --- */
+    .main-grid {
+      display: grid;
+      grid-template-columns: 3fr 1fr; /* 左3右1 */
+      grid-template-rows: 100%;       /* 高度滿 */
+      width: 98%; max-width: 1400px;
+      height: 95vh; max-height: 900px;
+      background: #1e1e24;
+      border-radius: 12px;
+      box-shadow: 0 0 50px rgba(0,0,0,1);
+      overflow: hidden;
+      border: 1px solid #333;
+    }
+
+    /* --- 手機/窄螢幕版：上下配置 --- */
+    @media (max-width: 768px) {
+      .main-grid {
+        grid-template-columns: 1fr;      /* 單欄 */
+        /* 調整比例：場景55%，儀表板45%，給下方更多空間 */
+        grid-template-rows: 55% 45%;     
+        width: 100%;
+        height: 100%; /* 跟隨 body 高度 */
+        max-height: none;
+        border-radius: 0;
+        border: none;
+      }
+      
+      /* 手機版移除圓角與右邊框，改為下邊框分隔 */
+      .track-panel {
+        border-right: none !important;
+        border-bottom: 2px solid #333;
+      }
+      
+      .dashboard-panel {
+        border-left: none !important;
+        /* 增加底部 padding (pb-8) 避免手機底部橫條遮擋 */
+        padding: 10px 10px 30px 10px !important; 
+        overflow-y: auto; /* 預防內容真的太多時可以滑動 */
+      }
+
+      /* 調整手機版字體大小，避免太擠 */
+      .dashboard-panel h1 { font-size: 1.2rem; }
+      .question-card h2 { font-size: 1.5rem; }
+      .question-card { padding: 8px; margin-bottom: 10px; }
+      
+      /* 隱藏部分不必要的提示以節省空間 */
+      .controls-hint { display: none !important; }
+      
+      /* 調整開始/結束畫面的內容大小 */
+      #startScreen .text-5xl { font-size: 3rem; }
+      #startScreen h2 { font-size: 1.2rem; }
+      #startScreen p { font-size: 0.75rem; display: none; } /* 手機版隱藏落落長的說明 */
+    }
+
+    /* --- 賽道場景 (左側/上側) --- */
+    .track-panel {
+      position: relative;
+      background: #1a2a3a; 
+      overflow: hidden;
+      perspective: 800px; 
+      border-right: 4px solid #111;
+      cursor: crosshair; 
+      touch-action: none; 
+      width: 100%;
+      height: 100%;
+    }
+
+    .input-layer {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 200;
+    }
+
+    .scene-container {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      transform-style: preserve-3d;
+      z-index: 2;
+    }
+
+    /* 道路容器 */
+    .road-container {
+      position: absolute;
+      top: -150%; 
+      left: -50%; 
+      width: 200%; 
+      height: 400%;
+      transform-origin: 50% 100%;
+      transform: rotateX(25deg);
+      transition: transform 1s ease-out;
+    }
+
+    /* 道路紋理 */
+    .road {
+      width: 100%; height: 100%;
+      background-color: #555;
+      background-image: 
+        linear-gradient(to right, transparent 49%, #facc15 49%, #facc15 50%, transparent 50%, transparent 51%, #facc15 51%, #facc15 52%, transparent 52%),
+        linear-gradient(to right, transparent 15%, #fff 15%, #fff 16%, transparent 16%, transparent 84%, #fff 84%, #fff 85%, transparent 85%),
+        linear-gradient(to right, #4ade80 0%, #15803d 15%, transparent 15%, transparent 85%, #15803d 85%, #4ade80 100%),
+        repeating-linear-gradient(180deg, transparent 0, transparent 40px, rgba(255,255,255,0.05) 40px, rgba(255,255,255,0.05) 80px);
+        
+      background-size: 100% 100%, 100% 100%, 100% 100%, 100% 200px;
+      animation: roadScroll 0.3s linear infinite;
+      box-shadow: inset 0 0 100px rgba(0,0,0,0.5);
+    }
+
+    @keyframes roadScroll {
+      from { background-position: 0 0, 0 0, 0 0, 0 0; }
+      to { background-position: 0 0, 0 0, 0 0, 0 200px; }
+    }
+
+    /* --- 實體系統 --- */
+    .game-object {
+      position: absolute;
+      transform-style: preserve-3d;
+      display: flex; justify-content: center; align-items: center;
+      will-change: transform, top, left;
+    }
+
+    #playerCar {
+      width: 70px; height: 120px;
+      left: 50%; 
+      margin-left: -35px;
+      z-index: 100;
+      transition: transform 0.1s; 
+      pointer-events: none;
+    }
+
+    /* 單字道具 */
+    .word-item {
+      color: #000;
+      background: #ffffff;
+      font-weight: 900;
+      font-size: 22px;
+      padding: 8px 16px;
+      border-radius: 8px;
+      border: 3px solid #333;
+      z-index: 60;
+      animation: floatWord 0.5s ease-in-out infinite alternate;
+      white-space: nowrap;
+      box-shadow: 0 5px 15px rgba(0,0,0,0.5);
+    }
+    
+    @keyframes floatWord {
+      from { transform: translateY(0) scale(1); }
+      to { transform: translateY(-5px) scale(1.1); }
+    }
+
+    /* 交通車輛 */
+    .traffic-car { 
+      width: 70px; height: 120px;
+      z-index: 50; 
+      transition: transform 0.2s; 
+    }
+
+    /* 砲彈樣式 */
+    .projectile {
+      width: 14px; height: 14px;
+      background: radial-gradient(circle, #ffeb3b 20%, #ff0000 80%);
+      border-radius: 50%;
+      box-shadow: 0 0 10px #ff0000, 0 0 20px #ff8800;
+      z-index: 55;
+    }
+
+    /* 車體繪製 */
+    .car-body {
+      width: 100%; height: 100%;
+      position: relative;
+      filter: drop-shadow(0 10px 10px rgba(0,0,0,0.6));
+    }
+    
+    .car-img {
+      width: 100%; 
+      height: 100%; 
+      object-fit: contain;
+      position: relative;
+      z-index: 2;
+    }
+
+    .fallback-rect {
+      display: none;
+      width: 48px; 
+      height: 90px;
+      border-radius: 8px;
+      margin: 0 auto;
+      position: absolute;
+      top: 15px; left: 11px;
+      z-index: 1;
+      border: 2px solid rgba(0,0,0,0.5);
+    }
+    
+    /* 加速火光 */
+    .boost-fire {
+      position: absolute; 
+      bottom: -10px; 
+      left: 50%; 
+      transform: translateX(-50%);
+      width: 20px; height: 40px;
+      background: linear-gradient(to bottom, #3b82f6, transparent);
+      opacity: 0; 
+      transition: opacity 0.2s;
+      z-index: 0;
+    }
+    .boosting .boost-fire { opacity: 1; }
+
+    .player-hit .car-body { animation: damageFlash 0.2s ease-in-out 3; }
+    @keyframes damageFlash {
+      0%, 100% { filter: drop-shadow(0 10px 10px rgba(0,0,0,0.6)); }
+      50% { filter: sepia(1) hue-rotate(-50deg) saturate(3) drop-shadow(0 0 10px red); }
+    }
+
+    .shake-screen { animation: shake 0.4s cubic-bezier(.36,.07,.19,.97) both; }
+    @keyframes shake { 
+      10%, 90% { transform: translate3d(-3px, 0, 0); }
+      20%, 80% { transform: translate3d(5px, 0, 0); }
+      30%, 50%, 70% { transform: translate3d(-7px, 0, 0); }
+      40%, 60% { transform: translate3d(7px, 0, 0); }
+    }
+
+    .anim-collect { animation: collectFly 0.5s ease-out forwards; }
+    @keyframes collectFly {
+      0% { transform: scale(1); opacity: 1; }
+      100% { transform: scale(2) translateY(-100px); opacity: 0; }
+    }
+
+    .anim-flip-crash { animation: flipOver 0.6s ease-out forwards; }
+    @keyframes flipOver {
+      0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; }
+      100% { transform: translate3d(300px, -400px, 100px) rotate(720deg) scale(0.5); opacity: 0; }
+    }
+    .anim-flip-crash-left { animation: flipOverLeft 0.6s ease-out forwards; }
+    @keyframes flipOverLeft {
+      0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; }
+      100% { transform: translate3d(-300px, -400px, 100px) rotate(-720deg) scale(0.5); opacity: 0; }
+    }
+
+    /* --- UI --- */
+    .dashboard-panel {
+      padding: 20px; background: #111;
+      display: flex; flex-direction: column;
+      position: relative;
+      border-left: 2px solid #333;
+    }
+    .heart { font-size: 20px; color: #ef4444; margin: 0 1px; }
+    .heart.lost { color: #444; }
+    
+    .question-card {
+      background: #1f2937; border-left: 4px solid #facc15;
+      padding: 12px; margin-bottom: 20px;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+      text-align: center;
+    }
+
+    .controls-hint {
+      display: flex; justify-content: center; gap: 10px; margin-top: 20px; flex-wrap: wrap;
+    }
+    .key-hint {
+      display: flex; justify-content: center; align-items: center;
+      padding: 10px 20px;
+      background: #333; border-radius: 8px; border-bottom: 4px solid #111;
+      color: #aaa; font-size: 14px;
+    }
+    .icon-mouse { font-size: 24px; margin-right: 8px; }
+  </style>
+</head>
+<body>
+
+  <div class="main-grid">
+    <!-- 左側(手機為上側) 場景 -->
+    <div class="track-panel" id="trackPanel">
+      <div class="input-layer" id="inputLayer"></div>
+
+      <div class="scene-container">
+        <div class="road-container" id="roadContainer">
+          <div class="road" id="road"></div>
+        </div>
+      </div>
+      
+      <div id="gameEntities"></div>
+
+      <div class="game-object" id="playerCar">
+        <div class="car-body">
+          <img src="player.png" class="car-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+          <div class="fallback-rect bg-yellow-500"></div>
+          <div class="boost-fire"></div>
+        </div>
+        <div class="absolute -bottom-8 text-[10px] font-bold text-yellow-400 tracking-wider bg-black bg-opacity-70 px-2 rounded">YOU</div>
+      </div>
+    </div>
+
+    <!-- 右側(手機為下側) 面板 -->
+    <div class="dashboard-panel">
+      <div class="flex justify-between items-center mb-6 border-b border-gray-800 pb-4">
+        <div>
+          <h1 class="text-xl md:text-2xl text-yellow-500 game-font italic transform -skew-x-12">TURBO<br>DRIVER</h1>
+        </div>
+        <div class="text-right">
+          <div id="healthBar" class="mb-1 flex"></div>
+          <div class="text-[10px] text-gray-500 uppercase tracking-widest">SCORE</div>
+          <div class="text-xl font-mono text-blue-400" id="scoreDisplay">0</div>
+        </div>
+      </div>
+
+      <div class="flex-grow relative">
+        <div id="startScreen" class="absolute inset-0 z-20 flex flex-col items-center justify-center text-center">
+          <div class="text-5xl mb-4 animate-bounce">🚗💨</div>
+          <h2 class="text-lg font-bold mb-2 text-white">極速挑戰</h2>
+          <p class="text-gray-400 text-xs mb-6 px-4">
+            <span class="text-yellow-400">🖱️ 滑鼠</span> / <span class="text-yellow-400">👆 觸控</span><br>
+            控制車輛全方位移動<br>
+            <br>
+            蒐集正確單字，躲避砲彈！
+          </p>
+          <button onclick="startGame()" class="game-font w-full bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 text-white text-lg py-3 rounded-lg shadow-lg transform transition hover:scale-105">
+            START
+          </button>
+        </div>
+
+        <div id="resultScreen" class="hidden absolute inset-0 z-20 flex flex-col items-center justify-center text-center bg-gray-900 bg-opacity-95 rounded-xl">
+          <div class="text-6xl mb-4" id="resultEmoji">💥</div>
+          <h2 class="text-2xl font-bold mb-2 text-white game-font" id="resultTitle">GAME OVER</h2>
+          <p class="text-gray-400 mb-6 text-sm" id="resultDesc">...</p>
+          <button onclick="startGame()" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-lg shadow-lg">
+            TRY AGAIN
+          </button>
+        </div>
+
+        <div id="questionArea" class="hidden flex flex-col h-full items-center pt-2 md:pt-4">
+          <div class="text-gray-400 text-[10px] uppercase mb-1">TRANSLATE</div>
+          <div class="question-card w-full">
+            <h2 id="qText" class="text-2xl md:text-3xl font-bold text-white leading-tight">...</h2>
+          </div>
+          
+          <div id="feedback" class="h-8 mt-2 text-center font-bold text-sm tracking-wider"></div>
+
+          <div class="controls-hint">
+            <div class="key-hint"><span class="icon-mouse">🖱️</span> 滑鼠</div>
+            <div class="key-hint"><span class="icon-mouse">👆</span> 觸控</div>
+          </div>
+          <div class="text-[10px] text-gray-600 mt-2 text-center hidden md:block">游標/手指即為車輛位置</div>
+        </div>
+      </div>
+
+      <div class="mt-auto pt-4">
+        <div class="flex justify-between text-[10px] text-gray-500 mb-1 font-mono">
+          <span>PROGRESS</span>
+          <span id="progressText">0%</span>
+        </div>
+        <div class="w-full bg-gray-800 h-2 rounded-full overflow-hidden">
+          <div id="progressBar" class="bg-blue-500 h-full w-0 transition-all duration-300"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // 根據使用者要求更新單字庫
+    const questionsData = [
+      { zh: "人力資源部", en: "human resource department" },
+      { zh: "運送部門", en: "shipping department" },
+      { zh: "顧客服務", en: "customer service" },
+      { zh: "管理", en: "management" },
+      { zh: "資訊科技部門", en: "IT department" },
+      { zh: "行銷部門", en: "marketing department" },
+      { zh: "財務部門", en: "finance department" },
+      { zh: "研發部門", en: "research and development department" },
+      { zh: "普遍的", en: "common" },
+      { zh: "利益", en: "benefit" },
+      { zh: "接受你的說法", en: "take your word" },
+      { zh: "聽我說", en: "tell you what" },
+      { zh: "向你提供...", en: "fill you in on" },
+      { zh: "安然無恙", en: "in one piece" },
+      { zh: "成功", en: "make it" },
+      { zh: "櫃台", en: "counter" },
+      { zh: "托盤", en: "tray" },
+      { zh: "乾杯", en: "toast" },
+      { zh: "檢查", en: "go through" },
+      { zh: "文件夾", en: "folder" },
+      { zh: "會議", en: "session" },
+      { zh: "巡視", en: "tour" }
+    ];
+    
+    const allWords = questionsData.map(q => q.en);
+    const MAX_LIVES = 2; // 已修改：血量改為2條
+    const TRAFFIC_LATERAL_SPEED = 0.2; // 調整：降低敵車橫向移動速度 (原0.4)
+    const BULLET_SPEED = 8; // 調整：降低砲彈速度 (原12)
+    
+    // 遊戲邊界
+    const BOUNDS_X_MIN = 10;
+    const BOUNDS_X_MAX = 90;
+    const BOUNDS_Y_MIN = 5;
+    const BOUNDS_Y_MAX = 90;
+
+    const LANES = [20, 50, 80];
+
+    const CAR_IMAGES = ['play1.png', 'play2.png', 'play3.png', 'play4.png', 'play5.png'];
+    const FALLBACK_COLORS = ['bg-red-500', 'bg-blue-500', 'bg-green-500', 'bg-gray-500', 'bg-purple-500'];
+
+    let gameState = {
+      queue: [],
+      currentIdx: 0,
+      score: 0,
+      mistakes: 0,
+      isRunning: false,
+      gameLoop: null,
+      spawnerLoop: null,
+      playerX: 50, 
+      playerY: 10,
+      lastHitTime: 0,
+      lastPlayerX: 50,
+      currentTilt: 0,
+    };
+
+    let keys = { ArrowLeft: false, ArrowRight: false, ArrowUp: false, ArrowDown: false };
+
+    const ui = {
+      startScreen: document.getElementById('startScreen'),
+      questionArea: document.getElementById('questionArea'),
+      resultScreen: document.getElementById('resultScreen'),
+      qText: document.getElementById('qText'),
+      feedback: document.getElementById('feedback'),
+      scoreDisplay: document.getElementById('scoreDisplay'),
+      progressBar: document.getElementById('progressBar'),
+      progressText: document.getElementById('progressText'),
+      healthBar: document.getElementById('healthBar'),
+      resultTitle: document.getElementById('resultTitle'),
+      resultDesc: document.getElementById('resultDesc'),
+      resultEmoji: document.getElementById('resultEmoji'),
+      
+      trackPanel: document.getElementById('trackPanel'),
+      playerCar: document.getElementById('playerCar'),
+      gameEntities: document.getElementById('gameEntities'),
+      inputLayer: document.getElementById('inputLayer')
+    };
+
+    function shuffle(arr) { return arr.sort(() => Math.random() - 0.5); }
+
+    /* --- 操控輸入處理 --- */
+    window.addEventListener('mousemove', (e) => {
+      if (!gameState.isRunning) return;
+      handleInputMove(e.clientX, e.clientY);
+    });
+
+    window.addEventListener('touchmove', (e) => {
+      if (!gameState.isRunning) return;
+      // 避免手機下拉刷新或滾動
+      // e.preventDefault(); 
+      const touch = e.touches[0];
+      handleInputMove(touch.clientX, touch.clientY);
+    }, {passive: false});
+
+    // 針對手機的 touchstart 也加上 preventDefault 避免意外行為
+    window.addEventListener('touchstart', (e) => {
+       if (gameState.isRunning && e.target.closest('.track-panel')) {
+           // 只在觸控場景時停止默認行為
+           // e.preventDefault();
+       }
+    }, {passive: false});
+
+    function handleInputMove(clientX, clientY) {
+      const rect = ui.trackPanel.getBoundingClientRect();
+      
+      // 計算相對於 trackPanel 的位置百分比
+      let rawX = (clientX - rect.left) / rect.width * 100;
+      let rawY = (1 - (clientY - rect.top) / rect.height) * 100;
+
+      let targetX = Math.max(BOUNDS_X_MIN, Math.min(rawX, BOUNDS_X_MAX));
+      let targetY = Math.max(BOUNDS_Y_MIN, Math.min(rawY, BOUNDS_Y_MAX));
+
+      gameState.playerX = targetX;
+      gameState.playerY = targetY;
+      
+      ui.playerCar.style.left = gameState.playerX + '%';
+      ui.playerCar.style.bottom = gameState.playerY + '%';
+    }
+
+    const KEY_SPEED_X = 2.0;
+    const KEY_SPEED_Y = 1.5;
+    
+    document.addEventListener('keydown', (e) => {
+      if (keys.hasOwnProperty(e.key)) keys[e.key] = true;
+    });
+    document.addEventListener('keyup', (e) => {
+      if (keys.hasOwnProperty(e.key)) keys[e.key] = false;
+    });
+
+    // --- 遊戲流程 ---
+    function startGame() {
+      // 移除 .slice(0, 10)，改為使用所有題目
+      gameState.queue = shuffle([...questionsData]);
+      gameState.currentIdx = 0;
+      gameState.score = 0;
+      gameState.mistakes = 0;
+      gameState.isRunning = true;
+      gameState.playerX = 50;
+      gameState.playerY = 10;
+      gameState.lastPlayerX = 50;
+      gameState.currentTilt = 0;
+      gameState.lastHitTime = 0;
+
+      ui.scoreDisplay.innerText = "0";
+      ui.progressBar.style.width = "0%";
+      ui.progressText.innerText = "0%";
+      updateHearts();
+      
+      ui.startScreen.classList.add('hidden');
+      ui.resultScreen.classList.add('hidden');
+      ui.questionArea.classList.remove('hidden');
+      ui.trackPanel.style.cursor = 'crosshair'; 
+
+      ui.gameEntities.innerHTML = "";
+      ui.playerCar.classList.remove('player-hit');
+      
+      if (gameState.gameLoop) cancelAnimationFrame(gameState.gameLoop);
+      if (gameState.spawnerLoop) clearInterval(gameState.spawnerLoop);
+
+      gameState.spawnerLoop = setInterval(spawnManager, 1200); // 調整：降低生成頻率 (原800)
+      gameState.gameLoop = requestAnimationFrame(updateGame);
+
+      showNextQuestion();
+    }
+
+    function updateHearts() {
+      ui.healthBar.innerHTML = "";
+      const remaining = MAX_LIVES - gameState.mistakes;
+      for (let i = 0; i < MAX_LIVES; i++) {
+        const span = document.createElement('span');
+        span.className = `heart ${i < remaining ? '' : 'lost'}`;
+        span.innerText = i < remaining ? '❤️' : '💔';
+        ui.healthBar.appendChild(span);
+      }
+    }
+
+    function showNextQuestion() {
+      if (gameState.currentIdx >= gameState.queue.length) {
+        endGame(true);
+        return;
+      }
+      const q = gameState.queue[gameState.currentIdx];
+      ui.qText.innerText = q.zh;
+      ui.feedback.innerText = "";
+      
+      const pct = Math.round((gameState.currentIdx / gameState.queue.length) * 100);
+      ui.progressBar.style.width = `${pct}%`;
+      ui.progressText.innerText = `${pct}%`;
+    }
+
+    // --- 遊戲主迴圈 ---
+    function updateGame() {
+      if (!gameState.isRunning) return;
+
+      if (keys.ArrowLeft) gameState.playerX -= KEY_SPEED_X;
+      if (keys.ArrowRight) gameState.playerX += KEY_SPEED_X;
+      if (keys.ArrowUp) gameState.playerY += KEY_SPEED_Y;
+      if (keys.ArrowDown) gameState.playerY -= KEY_SPEED_Y;
+
+      if (gameState.playerX < BOUNDS_X_MIN) gameState.playerX = BOUNDS_X_MIN;
+      if (gameState.playerX > BOUNDS_X_MAX) gameState.playerX = BOUNDS_X_MAX;
+      if (gameState.playerY < BOUNDS_Y_MIN) gameState.playerY = BOUNDS_Y_MIN;
+      if (gameState.playerY > BOUNDS_Y_MAX) gameState.playerY = BOUNDS_Y_MAX;
+
+      ui.playerCar.style.left = gameState.playerX + '%';
+      ui.playerCar.style.bottom = gameState.playerY + '%';
+
+      const deltaX = gameState.playerX - gameState.lastPlayerX;
+      let targetTilt = deltaX * 2.5; 
+      if (targetTilt > 25) targetTilt = 25;
+      if (targetTilt < -25) targetTilt = -25;
+      
+      gameState.currentTilt += (targetTilt - gameState.currentTilt) * 0.2;
+      ui.playerCar.style.transform = `rotate(${gameState.currentTilt}deg)`;
+      
+      gameState.lastPlayerX = gameState.playerX;
+
+      updateEntities();
+
+      gameState.gameLoop = requestAnimationFrame(updateGame);
+    }
+
+    function updateEntities() {
+      const entities = document.querySelectorAll('.game-object:not(#playerCar)');
+      const playerRect = ui.playerCar.getBoundingClientRect();
+      // 簡單的碰撞縮小範圍
+      const pRect = {
+        left: playerRect.left + 15,
+        right: playerRect.right - 15,
+        top: playerRect.top + 15,
+        bottom: playerRect.bottom - 15
+      };
+
+      entities.forEach(el => {
+        let top = parseFloat(el.dataset.top || -150);
+        let speed = parseFloat(el.dataset.speed || 0.5);
+        
+        // --- 敵車行為 ---
+        if (el.dataset.type === 'car') {
+            let currentLeft = parseFloat(el.style.left);
+            const playerScreenY = window.innerHeight * (1 - gameState.playerY / 100);
+            
+            // 簡單 AI：若敵車在玩家前方，會左右閃避或瞄準
+            if (top < playerScreenY && top > 0) {
+                if (currentLeft < gameState.playerX - 2) {
+                    currentLeft += TRAFFIC_LATERAL_SPEED;
+                    el.style.transform = `rotate(5deg)`;
+                } else if (currentLeft > gameState.playerX + 2) {
+                    currentLeft -= TRAFFIC_LATERAL_SPEED;
+                    el.style.transform = `rotate(-5deg)`;
+                } else {
+                    el.style.transform = `rotate(0deg)`;
+                }
+                
+                // 敵車發射
+                if (Math.random() < 0.015) { 
+                    spawnBullet(el, top, currentLeft);
+                }
+            }
+            if (currentLeft < 10) currentLeft = 10;
+            if (currentLeft > 90) currentLeft = 90;
+            el.style.left = currentLeft + '%';
+        }
+
+        top += speed;
+        el.dataset.top = top;
+        el.style.top = top + 'px';
+
+        if (top > window.innerHeight) {
+          el.remove();
+          return;
+        }
+
+        if (el.dataset.hit === 'true') return;
+
+        const eRect = el.getBoundingClientRect();
+        if (
+          pRect.left < eRect.right &&
+          pRect.right > eRect.left &&
+          pRect.top < eRect.bottom &&
+          pRect.bottom > eRect.top
+        ) {
+          handleCollision(el);
+        }
+      });
+    }
+
+    function spawnBullet(sourceEl, top, leftPct) {
+        if (sourceEl.dataset.bulletCooldown && parseInt(sourceEl.dataset.bulletCooldown) > 0) {
+            sourceEl.dataset.bulletCooldown = parseInt(sourceEl.dataset.bulletCooldown) - 1;
+            return;
+        }
+        sourceEl.dataset.bulletCooldown = 30;
+
+        const bullet = document.createElement('div');
+        bullet.className = "game-object projectile";
+        bullet.dataset.type = "bullet";
+        bullet.dataset.speed = BULLET_SPEED;
+        bullet.style.left = leftPct + '%';
+        bullet.dataset.top = top + 80;
+        bullet.style.top = (top + 80) + 'px';
+        
+        ui.gameEntities.appendChild(bullet);
+    }
+
+    function handleCollision(el) {
+      el.dataset.hit = "true";
+      const type = el.dataset.type;
+
+      if (type === 'car') {
+        takeDamage("CRASH! 撞車 💥");
+        el.classList.add(Math.random() > 0.5 ? 'anim-flip-crash' : 'anim-flip-crash-left');
+      } else if (type === 'bullet') {
+        takeDamage("HIT! 中彈 🔥");
+        el.remove(); 
+      } else if (type === 'word') {
+        const word = el.innerText;
+        const correctWord = gameState.queue[gameState.currentIdx].en;
+        
+        if (word === correctWord) {
+          gameState.score += 100;
+          ui.scoreDisplay.innerText = gameState.score;
+          ui.feedback.innerHTML = `<span class="text-green-400 drop-shadow-md">GET! 🎉</span>`;
+          ui.playerCar.classList.add('boosting');
+          
+          el.classList.add('anim-collect');
+          setTimeout(() => el.remove(), 500);
+          setTimeout(() => ui.playerCar.classList.remove('boosting'), 500);
+
+          gameState.currentIdx++;
+          // 清除其他舊單字
+          document.querySelectorAll('[data-type="word"]').forEach(w => {
+             if(w !== el) w.animate([{opacity:1}, {opacity:0}], {duration:200}).onfinish = () => w.remove();
+          });
+          
+          setTimeout(showNextQuestion, 800);
+
+        } else {
+          // 修改：若撞到錯誤單字，只觸發晃動效果，不扣血
+          triggerShake(`WRONG! ❌`);
+          // takeDamage(`WRONG! ❌`); // 舊的程式碼
+          
+          el.style.transform = "scale(0) rotate(360deg)";
+          el.style.transition = "transform 0.5s";
+          setTimeout(() => el.remove(), 500);
+        }
+      }
+    }
+
+    // 新增：只晃動螢幕與顯示訊息，不扣除生命值
+    function triggerShake(msg) {
+      ui.feedback.innerHTML = `<span class="text-yellow-500 font-bold">${msg}</span>`;
+      ui.trackPanel.classList.add('shake-screen');
+      setTimeout(() => {
+        ui.trackPanel.classList.remove('shake-screen');
+      }, 500);
+    }
+
+    function takeDamage(msg) {
+      const now = Date.now();
+      if (now - gameState.lastHitTime < 1000) return;
+      gameState.lastHitTime = now;
+
+      gameState.mistakes++;
+      updateHearts();
+      ui.feedback.innerHTML = `<span class="text-red-500 font-bold">${msg}</span>`;
+      
+      ui.playerCar.classList.add('player-hit');
+      ui.trackPanel.classList.add('shake-screen');
+
+      setTimeout(() => {
+        ui.trackPanel.classList.remove('shake-screen');
+        ui.playerCar.classList.remove('player-hit');
+      }, 500);
+
+      if (gameState.mistakes >= MAX_LIVES) {
+        setTimeout(() => endGame(false), 800);
+      }
+    }
+
+    function isLaneFree(lanePos) {
+      const entities = document.querySelectorAll('.game-object:not(#playerCar)');
+      for (let el of entities) {
+        const elLeft = parseFloat(el.style.left); 
+        const elTop = parseFloat(el.dataset.top || -150);
+        if (Math.abs(elLeft - lanePos) < 5) {
+           if (elTop < 300) return false; 
+        }
+      }
+      return true;
+    }
+
+    function spawnManager() {
+      if (!gameState.isRunning) return;
+      if (gameState.currentIdx >= gameState.queue.length) return;
+
+      const activeWords = document.querySelectorAll('.game-object[data-type="word"]');
+      const correctWord = gameState.queue[gameState.currentIdx].en;
+      const hasCorrect = Array.from(activeWords).some(el => el.dataset.word === correctWord);
+
+      let desiredType = 'traffic';
+      
+      // 確保畫面上至少會有正確答案
+      if (activeWords.length < 3) {
+          if (!hasCorrect) {
+              desiredType = Math.random() < 0.7 ? 'word_correct' : 'traffic';
+          } else {
+              desiredType = Math.random() < 0.5 ? 'word_wrong' : 'traffic';
+          }
+      } else {
+          desiredType = 'traffic';
+      }
+
+      const shuffledLanes = shuffle([...LANES]);
+      for (let lane of shuffledLanes) {
+          if (isLaneFree(lane)) {
+              if (desiredType === 'traffic') {
+                  spawnTraffic(lane);
+              } else if (desiredType === 'word_correct') {
+                  spawnWord(correctWord, lane);
+              } else if (desiredType === 'word_wrong') {
+                  const wrong = shuffle(allWords.filter(w => w !== correctWord))[0];
+                  spawnWord(wrong, lane);
+              }
+              return; 
+          }
+      }
+    }
+
+    function spawnTraffic(lane) {
+      const el = document.createElement('div');
+      el.className = "game-object traffic-car";
+      el.dataset.type = "car";
+      el.dataset.speed = 5 + Math.random() * 2; // 調整：降低車輛速度 (原8+Math.random()*2)
+      
+      el.style.left = lane + '%';
+      el.style.top = '-150px';
+
+      const imgName = CAR_IMAGES[Math.floor(Math.random() * CAR_IMAGES.length)];
+      const fallbackColor = FALLBACK_COLORS[Math.floor(Math.random() * FALLBACK_COLORS.length)];
+
+      el.innerHTML = `
+        <div class="car-body">
+          <img src="${imgName}" class="car-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+          <div class="fallback-rect ${fallbackColor}"></div>
+        </div>
+      `;
+      ui.gameEntities.appendChild(el);
+    }
+
+    function spawnWord(text, lane) {
+      const el = document.createElement('div');
+      el.className = "game-object word-item";
+      el.dataset.type = "word";
+      el.dataset.word = text;
+      el.innerText = text;
+      el.dataset.speed = 5; // 調整：降低單字速度 (原8)
+      
+      el.style.left = lane + '%';
+      el.style.top = '-50px';
+
+      ui.gameEntities.appendChild(el);
+    }
+
+    function endGame(isWin) {
+      gameState.isRunning = false;
+      clearInterval(gameState.spawnerLoop);
+      cancelAnimationFrame(gameState.gameLoop);
+      
+      ui.trackPanel.style.cursor = 'default'; 
+      ui.questionArea.classList.add('hidden');
+      ui.resultScreen.classList.remove('hidden');
+      ui.gameEntities.innerHTML = "";
+      ui.playerCar.classList.remove('player-hit');
+
+      if (isWin) {
+        ui.resultEmoji.innerText = "🏆";
+        ui.resultTitle.innerText = "MISSION COMPLETE";
+        ui.resultTitle.className = "text-3xl font-bold mb-2 text-yellow-400 game-font";
+        ui.resultDesc.innerText = `單字收集完成！總分：${gameState.score}`;
+        ui.progressBar.style.width = "100%";
+      } else {
+        ui.resultEmoji.innerText = "☠️";
+        ui.resultTitle.innerText = "CRASHED";
+        ui.resultTitle.className = "text-3xl font-bold mb-2 text-red-500 game-font";
+        ui.resultDesc.innerText = `挑戰失敗，請再接再厲。`;
+      }
+    }
+  </script>
+</body>
+</html>
